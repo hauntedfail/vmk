@@ -1498,6 +1498,21 @@ impl<'a> Keyboard<'a> {
                     self.combo_on = !self.combo_on;
                 }
             }
+            KeyboardAction::SwapCtrlGuiOn => {
+                if event.pressed {
+                    crate::state::set_ctrl_gui_swap(true);
+                }
+            }
+            KeyboardAction::SwapCtrlGuiOff => {
+                if event.pressed {
+                    crate::state::set_ctrl_gui_swap(false);
+                }
+            }
+            KeyboardAction::SwapCtrlGuiToggle => {
+                if event.pressed {
+                    crate::state::toggle_ctrl_gui_swap();
+                }
+            }
             KeyboardAction::Bootloader => {
                 // When releasing the key, process the boot action
                 if !event.pressed {
@@ -1791,6 +1806,11 @@ impl<'a> Keyboard<'a> {
                 n += 1;
             }
         }
+        let modifiers = if crate::state::is_ctrl_gui_swapped() {
+            modifiers.swap_ctrl_gui()
+        } else {
+            modifiers
+        };
         info!(
             "Sending keyboard report, modifiers: {:?}, keycodes: {:?}",
             modifiers, keycodes

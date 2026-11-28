@@ -1,4 +1,5 @@
 use core::cell::RefCell;
+use core::sync::atomic::{AtomicU16, Ordering};
 
 use embassy_sync::blocking_mutex::Mutex;
 use rmk_types::ble::BleState;
@@ -14,6 +15,55 @@ use crate::event::{ConnectionStatusChangeEvent, publish_event};
 /// change events fire on every transition.
 static CONNECTION_STATUS: Mutex<RawMutex, RefCell<ConnectionStatus>> =
     Mutex::new(RefCell::new(ConnectionStatus::new()));
+
+/// Per-endpoint Ctrl/GUI swap bitmask: bit 0 = USB, bit `1 + profile` = BLE profile `profile`.
+static CTRL_GUI_SWAP_MASK: AtomicU16 = AtomicU16::new(0);
+
+fn endpoint_slot(status: &ConnectionStatus) -> u8 {
+    match status.decide_active().unwrap_or(status.preferred) {
+        ConnectionType::Usb => 0,
+        ConnectionType::Ble => status.selected.saturating_add(1).min(15),
+    }
+}
+
+/// Whether Ctrl/GUI swap is enabled for the given connection status's active endpoint.
+pub fn is_ctrl_gui_swapped_for(status: &ConnectionStatus) -> bool {
+    let bit = 1u16 << endpoint_slot(status);
+    (CTRL_GUI_SWAP_MASK.load(Ordering::Relaxed) & bit) != 0
+}
+
+/// Whether Ctrl/GUI swap is enabled for the currently active endpoint (USB or selected BLE profile).
+pub fn is_ctrl_gui_swapped() -> bool {
+    is_ctrl_gui_swapped_for(&current_connection_status())
+}
+
+/// Read the raw per-endpoint Ctrl/GUI swap bitmask (bit 0 = USB, bits 1..=15 = BLE profiles).
+pub fn ctrl_gui_swap_mask() -> u16 {
+    CTRL_GUI_SWAP_MASK.load(Ordering::Relaxed)
+}
+
+/// Restore the raw per-endpoint Ctrl/GUI swap bitmask (for example from persistent storage).
+pub fn set_ctrl_gui_swap_mask(mask: u16) {
+    CTRL_GUI_SWAP_MASK.store(mask, Ordering::Relaxed);
+}
+
+/// Set Ctrl/GUI swap for the currently active endpoint and return its new state.
+pub fn set_ctrl_gui_swap(enabled: bool) -> bool {
+    let bit = 1u16 << endpoint_slot(&current_connection_status());
+    if enabled {
+        CTRL_GUI_SWAP_MASK.fetch_or(bit, Ordering::Relaxed);
+    } else {
+        CTRL_GUI_SWAP_MASK.fetch_and(!bit, Ordering::Relaxed);
+    }
+    enabled
+}
+
+/// Toggle Ctrl/GUI swap for the currently active endpoint and return its new state.
+pub fn toggle_ctrl_gui_swap() -> bool {
+    let bit = 1u16 << endpoint_slot(&current_connection_status());
+    let prev = CTRL_GUI_SWAP_MASK.fetch_xor(bit, Ordering::Relaxed);
+    (prev & bit) == 0
+}
 
 pub(crate) fn active_transport() -> Option<ConnectionType> {
     CONNECTION_STATUS.lock(|c| c.borrow().decide_active())
@@ -450,5 +500,48 @@ mod tests {
         ));
 
         assert_eq!(USB_REPORT_CHANNEL.len(), crate::REPORT_CHANNEL_SIZE);
+    }
+
+    #[test]
+    fn ctrl_gui_swap_is_tracked_per_endpoint_and_swaps_modifiers() {
+        use rmk_types::modifier::ModifierCombination;
+
+        use super::{is_ctrl_gui_swapped, set_ctrl_gui_swap, set_ctrl_gui_swap_mask, toggle_ctrl_gui_swap};
+
+        let _guard = state_test_lock().lock().unwrap();
+        reset_state();
+        set_ctrl_gui_swap_mask(0);
+
+        // Verify bit-level modifier exchange leaves Shift/Alt untouched.
+        assert_eq!(ModifierCombination::LCTRL.swap_ctrl_gui(), ModifierCombination::LGUI);
+        assert_eq!(ModifierCombination::LGUI.swap_ctrl_gui(), ModifierCombination::LCTRL);
+        assert_eq!(ModifierCombination::RCTRL.swap_ctrl_gui(), ModifierCombination::RGUI);
+        assert_eq!(ModifierCombination::RGUI.swap_ctrl_gui(), ModifierCombination::RCTRL);
+        let combo = ModifierCombination::LCTRL | ModifierCombination::LSHIFT | ModifierCombination::RALT;
+        assert_eq!(
+            combo.swap_ctrl_gui(),
+            ModifierCombination::LGUI | ModifierCombination::LSHIFT | ModifierCombination::RALT
+        );
+
+        // USB starts off; toggle turns USB on without affecting BLE profiles.
+        set_usb_state(UsbState::Configured);
+        assert!(!is_ctrl_gui_swapped());
+        assert!(toggle_ctrl_gui_swap());
+        assert!(is_ctrl_gui_swapped());
+
+        // Switching to BLE profile 0 sees its own independent state (off).
+        set_usb_state(UsbState::Disabled);
+        select_ble_profile(0);
+        set_ble_state(0, BleState::Connected);
+        assert!(!is_ctrl_gui_swapped());
+        assert!(set_ctrl_gui_swap(true));
+        assert!(is_ctrl_gui_swapped());
+
+        // Switching to BLE profile 1 is still off; switching back to 0 restores on.
+        select_ble_profile(1);
+        set_ble_state(1, BleState::Connected);
+        assert!(!is_ctrl_gui_swapped());
+        select_ble_profile(0);
+        assert!(is_ctrl_gui_swapped());
     }
 }
