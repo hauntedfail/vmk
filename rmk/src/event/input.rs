@@ -46,6 +46,13 @@ impl KeyboardEvent {
         }
     }
 
+    pub fn touch(id: u8, gesture: TouchGesture, pressed: bool) -> Self {
+        Self {
+            pressed,
+            source: KeyboardEventSource::Touch(TouchPos { id, gesture }),
+        }
+    }
+
     pub(crate) fn combo(idx: u8, pressed: bool) -> Self {
         Self {
             pressed,
@@ -182,7 +189,7 @@ pub enum AxisValType {
     Abs,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, MaxSize)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[non_exhaustive]
 pub enum Axis {
