@@ -25,4 +25,10 @@ pub enum KeyboardAction {
     ComboToggle,
     /// Toggle Caps Word
     CapsWordToggle,
+    /// Enable per-endpoint Ctrl/GUI modifier swap
+    SwapCtrlGuiOn,
+    /// Disable per-endpoint Ctrl/GUI modifier swap
+    SwapCtrlGuiOff,
+    /// Toggle per-endpoint Ctrl/GUI modifier swap
+    SwapCtrlGuiToggle,
 }

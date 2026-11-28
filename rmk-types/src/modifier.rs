@@ -94,6 +94,17 @@ impl Not for ModifierCombination {
 }
 
 impl ModifierCombination {
+    /// Exchange Left/Right Ctrl with Left/Right GUI, leaving Shift and Alt unchanged.
+    pub const fn swap_ctrl_gui(self) -> Self {
+        let bits = self.into_bits();
+        // Bit 0: LCtrl, Bit 3: LGui, Bit 4: RCtrl, Bit 7: RGui.
+        let keep = bits & 0b0110_0110;
+        let swapped = ((bits & 0x01) << 3) | ((bits & 0x08) >> 3) | ((bits & 0x10) << 3) | ((bits & 0x80) >> 3);
+        Self::from_bits(keep | swapped)
+    }
+}
+
+impl ModifierCombination {
     pub const LCTRL: Self = Self::new().with_left_ctrl(true);
     pub const LSHIFT: Self = Self::new().with_left_shift(true);
     pub const LALT: Self = Self::new().with_left_alt(true);
