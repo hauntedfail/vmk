@@ -15,8 +15,28 @@ use super::KeyAction;
 pub enum TouchGesture {
     /// One finger touching and lifting without moving.
     Tap,
+    /// Two fingers touching and lifting without moving.
     TwoFingerTap,
+    /// Three fingers touching and lifting without moving.
     ThreeFingerTap,
+    /// Pressed while any finger is touching the surface (released on lift or scroll start).
+    Touch,
+    /// One finger held stationary past the hold threshold, released on lift.
+    Hold,
+    /// Two consecutive two-finger taps within the double-tap window.
+    TwoFingerDoubleTap,
+    /// Two-finger pinch inward (zoom out).
+    PinchIn,
+    /// Two-finger spread outward (zoom in).
+    PinchOut,
+    /// Three-finger swipe up.
+    ThreeFingerSwipeUp,
+    /// Three-finger swipe down.
+    ThreeFingerSwipeDown,
+    /// Three-finger swipe left.
+    ThreeFingerSwipeLeft,
+    /// Three-finger swipe right.
+    ThreeFingerSwipeRight,
 }
 
 impl TouchGesture {
