@@ -126,12 +126,60 @@ where
     /// What the device publishes.
     mode: Iqs5xxMode,
 
+    /// Runtime register configuration applied during initialization.
+    config: Iqs5xxConfig,
+
     /// The resolution set at init: the largest position, as `TouchEvent::max`.
     max: (u16, u16),
 
     /// Whether the last published touch frame had a finger, so lifting publishes one
     /// empty frame rather than one per cycle.
     touching: bool,
+}
+
+/// Runtime register configuration for [`Iqs5xx`].
+///
+/// [`Default`] matches the driver's historical defaults (`flip_x = true`,
+/// `flip_y = false`, `switch_xy = false`, 9 ms active rate in RDY mode, 25 ms
+/// idle rate, NV defaults for LP2 rate and filters).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct Iqs5xxConfig {
+    /// Flip X coordinates (XY Config 0 bit 0, `FLIP_X`).
+    pub flip_x: bool,
+    /// Flip Y coordinates (XY Config 0 bit 1, `FLIP_Y`).
+    pub flip_y: bool,
+    /// Swap X and Y axes (XY Config 0 bit 2, `SWITCH_XY_AXIS`).
+    pub switch_xy: bool,
+    /// Active and idle-touch report interval in ms (`0x057A`/`0x057C`).
+    /// `None` uses 9 ms in RDY mode or the poll interval in poll mode.
+    pub active_report_rate_ms: Option<u16>,
+    /// Idle report interval in ms (`0x057E`).
+    pub idle_report_rate_ms: u16,
+    /// LP2 report interval in ms (`0x0582`). `None` keeps the NV default.
+    pub lp2_report_rate_ms: Option<u16>,
+    /// Filter settings register (`0x0632`). `None` keeps the NV default.
+    pub filter_settings: Option<u8>,
+}
+
+impl Default for Iqs5xxConfig {
+    fn default() -> Self {
+        Self {
+            flip_x: true,
+            flip_y: false,
+            switch_xy: false,
+            active_report_rate_ms: None,
+            idle_report_rate_ms: 25,
+            lp2_report_rate_ms: None,
+            filter_settings: None,
+        }
+    }
+}
+
+impl Iqs5xxConfig {
+    fn xy_config_byte(&self) -> u8 {
+        u8::from(self.flip_x) | (u8::from(self.flip_y) << 1) | (u8::from(self.switch_xy) << 2)
+    }
 }
 
 /// The motion block at 0x000C, then 7 bytes for each of the five fingers.
@@ -224,6 +272,7 @@ where
             initialized: false,
             pointing_device_id: rmk_id,
             mode: Iqs5xxMode::Pointing,
+            config: Iqs5xxConfig::default(),
             max: (0, 0),
             touching: false,
         }
@@ -232,6 +281,12 @@ where
     /// Publish `mode`'s events. [`Iqs5xxMode::Pointing`] by default.
     pub fn with_mode(mut self, mode: Iqs5xxMode) -> Self {
         self.mode = mode;
+        self
+    }
+
+    /// Apply custom hardware register configuration on initialization.
+    pub fn with_config(mut self, config: Iqs5xxConfig) -> Self {
+        self.config = config;
         self
     }
 
@@ -261,17 +316,24 @@ where
             &mut [Operation::Write(&[0x06, 0x3D]), Operation::Read(&mut channels)],
         )
         .await?;
-        // §8.10.20: with SWITCH_XY_AXIS=0 (as set in `xy_config` below), Rx drives
-        // output X and Tx drives output Y. §5.1.1: max useful resolution per axis
-        // is (channels - 1) * 256.
-        let x_resolution = u16::from(channels[0].saturating_sub(1)) * 256;
-        let y_resolution = u16::from(channels[1].saturating_sub(1)) * 256;
+        // §8.10.20: with SWITCH_XY_AXIS=0, Rx drives output X and Tx drives output Y;
+        // with SWITCH_XY_AXIS=1, Tx drives X and Rx drives Y. §5.1.1: max useful
+        // resolution per axis is (channels - 1) * 256.
+        let (x_ch, y_ch) = if self.config.switch_xy {
+            (channels[1], channels[0])
+        } else {
+            (channels[0], channels[1])
+        };
+        let x_resolution = u16::from(x_ch.saturating_sub(1)) * 256;
+        let y_resolution = u16::from(y_ch.saturating_sub(1)) * 256;
         self.max = (x_resolution, y_resolution);
 
-        let (system_config_0, system_config_1, i2c_timeout_ms, active_interval_ms) = match &mut self.window_detection {
+        let (system_config_0, system_config_1, i2c_timeout_ms, default_active_ms) = match &mut self.window_detection {
             WindowDetection::Rdy(_) => (0b01100100, 0b00001111, 30, 9),
             WindowDetection::Poll { interval_ms, .. } => (0b11100100, 0, 100, *interval_ms),
         };
+        let active_interval_ms = self.config.active_report_rate_ms.unwrap_or(default_active_ms);
+        let idle_interval_ms = self.config.idle_report_rate_ms;
         // I2C timeout register at 0x058A; §8.6.
         let i2c_timeout = [0x05, 0x8A, i2c_timeout_ms];
         #[rustfmt::skip]
@@ -283,25 +345,23 @@ where
         // Report rate registers at 0x057A..0x0583; §4.1. Active and idle-touch
         // get the same value so a stationary finger keeps the cadence we asked
         // for (the device drops to idle-touch on a held finger; in poll mode a
-        // mismatched idle-touch rate would misalign our polling clock). Idle
-        // mode cycle time is pinned at 25 ms so the device doesn't stretch out
-        // cycles between touches. LP1/LP2 are left at NV defaults.
+        // mismatched idle-touch rate would misalign our polling clock).
         #[rustfmt::skip]
         let report_rates = [
             0x05, 0x7A, // address: 0x057A
             (active_interval_ms >> 8) as u8, active_interval_ms as u8, // active mode
             (active_interval_ms >> 8) as u8, active_interval_ms as u8, // idle-touch mode
-            0, 25, // idle mode (ms)
+            (idle_interval_ms >> 8) as u8, idle_interval_ms as u8,     // idle mode (ms)
         ];
         const ACK_RESET: [u8; 3] = [
             0x04,
             0x31,        // System Control 0 at 0x0431; §8.10.7
             0b1000_0000, // ACK_RESET bit
         ];
-        #[rustfmt::skip]
-        const XY_CONFIG: [u8; 3] = [
-            0x06, 0x69, // XY Config 0 at 0x0669; §8.10.20
-            0b0001,     // FLIP_X | !SWITCH_XY_AXIS (Rx→X, Tx→Y; see resolution above)
+        let xy_config = [
+            0x06,
+            0x69, // XY Config 0 at 0x0669; §8.10.20
+            self.config.xy_config_byte(),
         ];
         #[rustfmt::skip]
         let gestures = [
@@ -334,11 +394,26 @@ where
             ("config", &config[..]),
             ("report_rates", &report_rates[..]),
             ("ack_reset", &ACK_RESET[..]),
-            ("xy_config", &XY_CONFIG[..]),
+            ("xy_config", &xy_config[..]),
             ("gestures", &gestures[..]),
             ("xy_resolution", &xy_resolution[..]),
         ] {
             i2c_tx(&mut self.i2c, tag, &mut [Operation::Write(write)]).await?;
+        }
+
+        if let Some(lp2_ms) = self.config.lp2_report_rate_ms {
+            let lp2 = [0x05, 0x82, (lp2_ms >> 8) as u8, lp2_ms as u8];
+            i2c_tx(&mut self.i2c, "lp2_report_rate", &mut [Operation::Write(&lp2[..])]).await?;
+        }
+
+        if let Some(filter) = self.config.filter_settings {
+            let filter_reg = [0x06, 0x32, filter];
+            i2c_tx(
+                &mut self.i2c,
+                "filter_settings",
+                &mut [Operation::Write(&filter_reg[..])],
+            )
+            .await?;
         }
 
         i2c_tx(&mut self.i2c, "end_session", &mut [Operation::Write(&END_SESSION[..])]).await?;
@@ -523,6 +598,66 @@ mod tests {
         let mut device = Iqs5xx::new(0, bus, Some(ready.clone()));
 
         test_block_on(device.read_motion()).unwrap();
+        device.i2c.done();
+        ready.done();
+    }
+
+    #[test]
+    fn init_applies_custom_xy_rates_lp2_and_filter_config() {
+        // IQS572 (TPS43): Rx = 9, Tx = 13. With switch_xy=true, X uses Tx (12*256=3072), Y uses Rx (8*256=2048).
+        let bus = i2c::Mock::new(&[
+            i2c::Transaction::transaction_start(I2C_ADDR),
+            i2c::Transaction::write(I2C_ADDR, vec![0x00, 0x00]),
+            i2c::Transaction::read(I2C_ADDR, vec![0, 58, 0, 15]),
+            i2c::Transaction::transaction_end(I2C_ADDR),
+            i2c::Transaction::transaction_start(I2C_ADDR),
+            i2c::Transaction::write(I2C_ADDR, vec![0x06, 0x3D]),
+            i2c::Transaction::read(I2C_ADDR, vec![9, 13]),
+            i2c::Transaction::transaction_end(I2C_ADDR),
+            i2c::Transaction::transaction_start(I2C_ADDR),
+            i2c::Transaction::write(I2C_ADDR, vec![0x05, 0x8A, 30]),
+            i2c::Transaction::transaction_end(I2C_ADDR),
+            i2c::Transaction::transaction_start(I2C_ADDR),
+            i2c::Transaction::write(I2C_ADDR, vec![0x05, 0x8E, 0b01100100, 0b00001111]),
+            i2c::Transaction::transaction_end(I2C_ADDR),
+            i2c::Transaction::transaction_start(I2C_ADDR),
+            i2c::Transaction::write(I2C_ADDR, vec![0x05, 0x7A, 0, 8, 0, 8, 0, 25]),
+            i2c::Transaction::transaction_end(I2C_ADDR),
+            i2c::Transaction::transaction_start(I2C_ADDR),
+            i2c::Transaction::write(I2C_ADDR, vec![0x04, 0x31, 0b1000_0000]),
+            i2c::Transaction::transaction_end(I2C_ADDR),
+            i2c::Transaction::transaction_start(I2C_ADDR),
+            i2c::Transaction::write(I2C_ADDR, vec![0x06, 0x69, 0b0100]),
+            i2c::Transaction::transaction_end(I2C_ADDR),
+            i2c::Transaction::transaction_start(I2C_ADDR),
+            i2c::Transaction::write(I2C_ADDR, vec![0x06, 0xB7, 0, 0]),
+            i2c::Transaction::transaction_end(I2C_ADDR),
+            i2c::Transaction::transaction_start(I2C_ADDR),
+            i2c::Transaction::write(I2C_ADDR, vec![0x06, 0x6E, 0x0C, 0x00, 0x08, 0x00]),
+            i2c::Transaction::transaction_end(I2C_ADDR),
+            i2c::Transaction::transaction_start(I2C_ADDR),
+            i2c::Transaction::write(I2C_ADDR, vec![0x05, 0x82, 0x02, 0x80]),
+            i2c::Transaction::transaction_end(I2C_ADDR),
+            i2c::Transaction::transaction_start(I2C_ADDR),
+            i2c::Transaction::write(I2C_ADDR, vec![0x06, 0x32, 0x0B]),
+            i2c::Transaction::transaction_end(I2C_ADDR),
+            i2c::Transaction::transaction_start(I2C_ADDR),
+            i2c::Transaction::write(I2C_ADDR, vec![0xEE, 0xEE, 0x00]),
+            i2c::Transaction::transaction_end(I2C_ADDR),
+        ]);
+        let mut ready = digital::Mock::new(&[]);
+        let mut device = Iqs5xx::new(0, bus, Some(ready.clone())).with_config(Iqs5xxConfig {
+            flip_x: false,
+            flip_y: false,
+            switch_xy: true,
+            active_report_rate_ms: Some(8),
+            idle_report_rate_ms: 25,
+            lp2_report_rate_ms: Some(640),
+            filter_settings: Some(0x0B),
+        });
+
+        test_block_on(device.init()).unwrap();
+        assert_eq!(device.max, (3072, 2048));
         device.i2c.done();
         ready.done();
     }
