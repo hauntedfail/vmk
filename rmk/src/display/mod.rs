@@ -14,6 +14,7 @@
 //!
 //! - `display` — base traits and processor (requires `embedded-graphics`)
 //! - `ssd1306` — SSD1306 OLED driver support (implies `display`)
+//! - `sharp_memory` — Sharp Memory LCD driver support (LS013B7DH03 / nice!view, LS013B7DH05, LS027B7DH01; implies `display`)
 //!
 //! # Example — SSD1306 with default renderer
 //!

@@ -113,6 +113,8 @@ sh1106 = ["oled_async"]
 sh1107 = ["oled_async"]
 sh1108 = ["oled_async"]
 ssd1309 = ["oled_async"]
+## Enable Sharp Memory LCD driver (LS013B7DH03 / nice!view, LS013B7DH05, LS027B7DH01)
+sharp_memory = ["display"]
 ## Enable TFT drivers via lcd-async (GC9107, GC9A01, ILI9225, ILI9341, ILI9342C, ILI9486, ILI9488, RM67162, ST7735, ST7789, ST7796).
 lcd_async = ["display", "dep:lcd-async"]
 gc9107 = ["lcd_async"]
