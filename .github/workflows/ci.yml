@@ -130,7 +130,7 @@ jobs:
       - name: Install cargo-expand binary
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: cargo binstall --no-confirm --disable-strategies compile cargo-expand
+        run: cargo binstall --no-confirm cargo-expand
       - run: .github/ci/test.sh
 
   host:
