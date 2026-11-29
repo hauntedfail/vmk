@@ -65,7 +65,7 @@ verify:
       cmd: "bash examples/use_rust/toucan2/scripts/build-uf2.sh"
       kind: build
       timeout_seconds: 300
-  check_ci_parity: false
+  check_ci_parity: true
 
 invariants:
   forbid_secrets: true
