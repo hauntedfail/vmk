@@ -529,19 +529,28 @@ mod tests {
         assert!(toggle_ctrl_gui_swap());
         assert!(is_ctrl_gui_swapped());
 
-        // Switching to BLE profile 0 sees its own independent state (off).
-        set_usb_state(UsbState::Disabled);
-        select_ble_profile(0);
-        set_ble_state(0, BleState::Connected);
-        assert!(!is_ctrl_gui_swapped());
-        assert!(set_ctrl_gui_swap(true));
-        assert!(is_ctrl_gui_swapped());
+        #[cfg(feature = "_ble")]
+        {
+            // Switching to BLE profile 0 sees its own independent state (off).
+            set_usb_state(UsbState::Disabled);
+            select_ble_profile(0);
+            set_ble_state(0, BleState::Connected);
+            assert!(!is_ctrl_gui_swapped());
+            assert!(set_ctrl_gui_swap(true));
+            assert!(is_ctrl_gui_swapped());
 
-        // Switching to BLE profile 1 is still off; switching back to 0 restores on.
-        select_ble_profile(1);
-        set_ble_state(1, BleState::Connected);
-        assert!(!is_ctrl_gui_swapped());
-        select_ble_profile(0);
-        assert!(is_ctrl_gui_swapped());
+            // Switching to BLE profile 1 is still off; switching back to 0 restores on.
+            select_ble_profile(1);
+            set_ble_state(1, BleState::Connected);
+            assert!(!is_ctrl_gui_swapped());
+            select_ble_profile(0);
+            assert!(is_ctrl_gui_swapped());
+        }
+
+        #[cfg(not(feature = "_ble"))]
+        {
+            assert!(!set_ctrl_gui_swap(false));
+            assert!(!is_ctrl_gui_swapped());
+        }
     }
 }

@@ -30,3 +30,6 @@ cyw43-firmware
 # rspress
 docs/dist
 docs/docs/v*
+
+# Birkin local receipts/ledger
+.birkin/ledger/

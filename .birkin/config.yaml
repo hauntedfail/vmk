@@ -1,0 +1,104 @@
+# Birkin Project Specification (.birkin/config.yaml)
+version: 1
+
+project:
+  name: vmk
+  languages:
+    - rust
+  exclude_globs:
+    - ".git/**"
+    - "**/.git/**"
+    - "**/target/**"
+    - "**/dist/**"
+    - "docs/**"
+    - "**/.birkin/ledger/**"
+
+orientation:
+  entry_docs:
+    - AGENTS.md
+    - CLAUDE.md
+  max_entry_doc_lines: 200
+  verify_markdown_links: false
+  required_docs:
+    - README.md
+    - examples/use_rust/toucan2/README.md
+  require_committed_spec: true
+  max_review_age_days: 90
+
+architecture:
+  max_file_lines: 3000
+  file_line_exemptions:
+    - "**/tests/**"
+    - "**/tests.rs"
+    - "**/*_test.rs"
+    - "rmk-config/src/usb_interrupt_map.rs"
+  layers: []
+  forbidden_imports: []
+
+verify:
+  commands:
+    - name: fetch-check
+      cmd: "bash scripts/fetch_all.sh --check"
+      kind: lint
+      timeout_seconds: 180
+    - name: clippy-rmk-types
+      cmd: "cargo clippy --manifest-path rmk-types/Cargo.toml -- -D warnings"
+      kind: lint
+      timeout_seconds: 180
+    - name: clippy-rmk-vmk
+      cmd: "cargo clippy --manifest-path rmk/Cargo.toml --no-default-features --features log,split,display,sharp_memory,rynk,storage -- -D warnings"
+      kind: lint
+      timeout_seconds: 180
+    - name: test-rmk-types
+      cmd: "cargo test --manifest-path rmk-types/Cargo.toml"
+      kind: test
+      timeout_seconds: 180
+    - name: test-rmk-vmk-no-ble
+      cmd: "cargo nextest run --manifest-path rmk/Cargo.toml --no-default-features --features log,split,display,sharp_memory,rynk,storage --lib -E 'test(/sharp_memory|iqs5xx|touch|ctrl_gui_swap/)'"
+      kind: test
+      timeout_seconds: 180
+    - name: test-rmk-vmk-ble
+      cmd: "cargo nextest run --manifest-path rmk/Cargo.toml --no-default-features --features log,split,display,sharp_memory,rynk,storage,_ble --lib -E 'test(/sharp_memory|iqs5xx|touch|ctrl_gui_swap/)'"
+      kind: test
+      timeout_seconds: 180
+    - name: build-toucan2-uf2
+      cmd: "bash examples/use_rust/toucan2/scripts/build-uf2.sh"
+      kind: build
+      timeout_seconds: 300
+  check_ci_parity: false
+
+invariants:
+  forbid_secrets: true
+  secret_exempt_globs:
+    - "**/tests/**"
+    - "examples/**"
+  english_prose_only: false
+  prose_exempt_globs: []
+  forbid_debug_leftovers: false
+  custom_regex_rules: []
+
+proofs:
+  emit_path: null
+  timeout_seconds: 120
+  memory_limit_mb: 4096
+  require_zero_sorry: true
+  require_standard_axioms_only: true
+  prove_architecture: true
+  state_machines:
+    - id: toucan2-uf2-admission
+      states: [source_checked, elf_built, uf2_converted, range_verified, ready]
+      initial: source_checked
+      terminal: [ready]
+      transitions:
+        - { from: source_checked, to: elf_built, label: cargo_build_release }
+        - { from: elf_built, to: uf2_converted, label: elf_to_uf2 }
+        - { from: uf2_converted, to: range_verified, label: verify_flash_bounds }
+        - { from: range_verified, to: ready, label: emit_artifact }
+      forbidden_transitions:
+        - { from: source_checked, to: ready }
+        - { from: elf_built, to: ready }
+        - { from: uf2_converted, to: ready }
+      require_terminal_sink: true
+      require_all_states_reachable: true
+  policies: []
+  lean_projects: []
