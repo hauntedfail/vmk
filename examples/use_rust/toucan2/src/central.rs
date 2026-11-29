@@ -5,7 +5,6 @@ mod display;
 mod keymap;
 #[macro_use]
 mod macros;
-mod vial;
 
 use defmt::{info, unwrap};
 use defmt_rtt as _;
@@ -24,11 +23,11 @@ use nrf_sdc::{self as sdc, mpsl};
 use panic_probe as _;
 use rmk::ble::{BleTransport, SDC_PACKET_SIZE, SDC_RX_BUFFERS, SDC_TX_BUFFERS};
 use rmk::config::{
-    BehaviorConfig, BleBatteryConfig, DeviceConfig, PositionalConfig, RmkConfig, StorageConfig, VialConfig,
+    BehaviorConfig, BleBatteryConfig, DeviceConfig, LockConfig, PositionalConfig, RmkConfig, StorageConfig,
 };
 use rmk::debounce::default_debouncer::DefaultDebouncer;
 use rmk::display::DisplayProcessor;
-use rmk::display::drivers::sharp_memory::{Ls013b7dh03, Rotation};
+use rmk::display::drivers::sharp_memory::{Ls013b7dh05, Rotation};
 use rmk::host::HostService;
 use rmk::input_device::adc::{AnalogEventType, NrfAdc};
 use rmk::input_device::battery::{BatteryProcessor, ChargingStateReader};
@@ -37,13 +36,15 @@ use rmk::keyboard::Keyboard;
 use rmk::matrix::Matrix;
 use rmk::processor::builtin::wpm::WpmProcessor;
 use rmk::split::PeripheralMatrixConfig;
+use rmk::types::morse::{MorseMode, MorseProfile};
 use rmk::usb::UsbTransport;
 use rmk::watchdog::Nrf52Watchdog;
 use rmk::{KeymapData, initialize_keymap_and_storage, run_all};
 use static_cell::StaticCell;
 
 use crate::display::ToucanDisplayRenderer;
-use crate::vial::{VIAL_KEYBOARD_DEF, VIAL_KEYBOARD_ID};
+
+const RYNK_UNLOCK_KEYS: &[(u8, u8)] = &[(0, 0), (0, 5)];
 
 bind_interrupts!(struct Irqs {
     USBD => usb::InterruptHandler<USBD>;
@@ -158,19 +159,20 @@ async fn main(spawner: Spawner) {
         output: [P0_09, P0_04, P0_10, P0_05, P1_11, P1_12]
     );
 
-    // Seeed XIAO nRF52840 battery sense: P0.14 active-low enables the 1M / 510k VBAT divider on P0.31.
-    let _vbat_enable = Output::new(p.P0_14, Level::Low, OutputDrive::Standard);
+    // Seeed XIAO nRF52840 battery sense: P0.14 open-drain active-low enables the 1M / 510k VBAT divider on P0.31.
+    let _vbat_enable = Output::new(p.P0_14, Level::Low, OutputDrive::Standard0Disconnect1);
     let is_charging_pin = Input::new(p.P0_17, Pull::Up);
     let saadc = init_adc(p.P0_31.degrade_saadc(), p.SAADC);
     saadc.calibrate().await;
 
-    // nice!view (Sharp LS013B7DH03) over SPIM0: SCK=P1.13, MISO=P1.14, MOSI=P1.15, CS=P0.03 (active HIGH).
+    // Toucan 2 Sharp Memory LCD (LS013B7DH05, 144x168) over SPIM0:
+    // Spim::new(spim, sck, mosi, miso, irq, cfg) => SCK=P1.13, MOSI=P1.15, MISO=P1.14, CS=P0.03 (active HIGH).
     let mut spi_cfg = spim::Config::default();
     spi_cfg.frequency = spim::Frequency::M1;
-    let display_spi = spim::Spim::new(p.TWISPI0, p.P1_13, p.P1_14, p.P1_15, Irqs, spi_cfg);
+    let display_spi = spim::Spim::new(p.TWISPI0, p.P1_13, p.P1_15, p.P1_14, Irqs, spi_cfg);
     let display_cs = Output::new(p.P0_03, Level::Low, OutputDrive::Standard);
-    let nice_view = Ls013b7dh03::new(display_spi, display_cs).with_rotation(Rotation::Deg90);
-    let mut display_processor = DisplayProcessor::with_renderer(nice_view, ToucanDisplayRenderer);
+    let sharp_lcd = Ls013b7dh05::new(display_spi, display_cs).with_rotation(Rotation::Deg0);
+    let mut display_processor = DisplayProcessor::with_renderer(sharp_lcd, ToucanDisplayRenderer);
 
     let device_config = DeviceConfig {
         vid: 0x4c4b,
@@ -179,7 +181,6 @@ async fn main(spawner: Spawner) {
         product_name: "VMK Toucan 2",
         ..DeviceConfig::default()
     };
-    let vial_config = VialConfig::new(VIAL_KEYBOARD_ID, VIAL_KEYBOARD_DEF, &[(0, 0), (0, 5)]);
     let storage_config = StorageConfig {
         start_addr: 0xA0000,
         num_sectors: 6,
@@ -187,14 +188,22 @@ async fn main(spawner: Spawner) {
     };
     let rmk_config = RmkConfig {
         device_config,
-        vial_config,
+        lock_config: LockConfig {
+            unlock_keys: RYNK_UNLOCK_KEYS,
+            insecure: false,
+            write_requires_unlock: true,
+        },
         ble_battery_config: BleBatteryConfig::default(),
         storage_config,
+        ..Default::default()
     };
 
     let mut keymap_data = KeymapData::new(keymap::get_default_keymap()).with_touch(keymap::get_default_touch_map());
     let mut behavior_config = BehaviorConfig::default();
     behavior_config.tri_layer = Some([1, 2, 3]);
+    behavior_config.morse.default_profile =
+        MorseProfile::new(Some(false), Some(MorseMode::Normal), Some(200), Some(200))
+            .with_quick_tap_timeout_ms(Some(200));
     let key_config = PositionalConfig::default();
     let (keymap, mut storage) = initialize_keymap_and_storage(
         &mut keymap_data,

@@ -23,7 +23,7 @@ use rmk::config::StorageConfig;
 use rmk::debounce::default_debouncer::DefaultDebouncer;
 use rmk::futures::future::join3;
 use rmk::input_device::adc::{AnalogEventType, NrfAdc};
-use rmk::input_device::battery::BatteryProcessor;
+use rmk::input_device::battery::{BatteryProcessor, ChargingStateReader};
 use rmk::input_device::iqs5xx::{Iqs5xx, Iqs5xxConfig, Iqs5xxMode};
 use rmk::input_device::touch::{TouchProcessor, TouchProcessorConfig};
 use rmk::matrix::Matrix;
@@ -125,8 +125,9 @@ async fn main(spawner: Spawner) {
     >::new();
     let sdc = unwrap!(build_sdc(sdc_p, &mut rng, mpsl, &mut sdc_mem));
 
-    // Seeed XIAO nRF52840 battery sense: P0.14 active-low enables the 1M / 510k VBAT divider on P0.31.
-    let _vbat_enable = Output::new(p.P0_14, Level::Low, OutputDrive::Standard);
+    // Seeed XIAO nRF52840 battery sense: P0.14 open-drain active-low enables the 1M / 510k VBAT divider on P0.31.
+    let _vbat_enable = Output::new(p.P0_14, Level::Low, OutputDrive::Standard0Disconnect1);
+    let is_charging_pin = Input::new(p.P0_17, Pull::Up);
     let saadc = init_adc(p.P0_31.degrade_saadc(), p.SAADC);
     saadc.calibrate().await;
 
@@ -191,10 +192,11 @@ async fn main(spawner: Spawner) {
         None,
     );
     let mut battery_processor = const { BatteryProcessor::new(510, 1510) };
+    let mut charging = ChargingStateReader::new(is_charging_pin, true);
     let mut watchdog_runner = Nrf52Watchdog::default_runner(p.WDT);
 
     join3(
-        run_all!(matrix, trackpad, adc_device, storage, watchdog_runner),
+        run_all!(matrix, trackpad, adc_device, charging, storage, watchdog_runner),
         run_all!(touch_processor, battery_processor),
         run_rmk_split_peripheral(0, sdc, ble_addr()),
     )

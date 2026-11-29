@@ -2,7 +2,7 @@
 name = "vmk-toucan2"
 version = "0.1.0"
 authors = ["hauntedfail"]
-description = "Pure-Rust VMK firmware for the beekeeb Toucan 2 split keyboard (nRF52840 + nice!view + Azoteq TPS43)"
+description = "Pure-Rust VMK firmware for the beekeeb Toucan 2 split keyboard (nRF52840 + Sharp 144x168 LCD + Azoteq TPS43 + Rynk)"
 repository = "https://github.com/hauntedfail/vmk"
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -16,7 +16,10 @@ name = "toucan2_right"
 path = "src/peripheral.rs"
 
 [dependencies]
-rmk = { path = "../../../rmk", features = [
+rmk = { path = "../../../rmk", default-features = false, features = [
+    "defmt",
+    "storage",
+    "rynk",
     "nrf52840_ble",
     "split",
     "async_matrix",
@@ -62,11 +65,6 @@ defmt = "1"
 defmt-rtt = "1"
 panic-probe = { version = "1", features = ["print-defmt"] }
 static_cell = "2"
-
-[build-dependencies]
-const-gen = "1.6"
-json = "0.12"
-xz2 = "0.1.7"
 
 [profile.dev]
 codegen-units = 1

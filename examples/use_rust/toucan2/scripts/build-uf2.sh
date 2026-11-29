@@ -8,8 +8,18 @@ OUT_DIR="${1:-${CRATE_DIR}/dist}"
 mkdir -p "${OUT_DIR}"
 
 if [[ -z "${CC_thumbv7em_none_eabihf:-}" ]] && ! command -v arm-none-eabi-gcc >/dev/null 2>&1; then
-    ZEPHYR_GCC="$(ls -1 "${ZEPHYR_SDK_INSTALL_DIR:-$HOME/toucan2-zmk-build/sdk}"/zephyr-sdk-*/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc "$HOME"/zephyr-sdk-*/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc 2>/dev/null | head -n 1 || true)"
-    if [[ -n "${ZEPHYR_GCC}" && -x "${ZEPHYR_GCC}" ]]; then
+    ZEPHYR_GCC=""
+    for cand in \
+        "${ZEPHYR_SDK_INSTALL_DIR:-}/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc" \
+        "${ZEPHYR_SDK_INSTALL_DIR:-}"/zephyr-sdk-*/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc \
+        "$HOME/toucan2-zmk-build/sdk"/zephyr-sdk-*/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc \
+        "$HOME"/zephyr-sdk-*/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc; do
+        if [[ -n "${cand}" && -x "${cand}" ]]; then
+            ZEPHYR_GCC="${cand}"
+            break
+        fi
+    done
+    if [[ -n "${ZEPHYR_GCC}" ]]; then
         export CC_thumbv7em_none_eabihf="${ZEPHYR_GCC}"
         export AR_thumbv7em_none_eabihf="${ZEPHYR_GCC%-gcc}-ar"
     elif [[ -x "/opt/homebrew/opt/llvm/bin/clang" ]]; then
@@ -87,6 +97,12 @@ for addr, b in mem.items():
 
 sorted_pages = sorted(pages.items())
 num_blocks = len(sorted_pages)
+FLASH_ORIGIN = 0x00001000
+STORAGE_START = 0x000A0000
+min_addr = sorted_pages[0][0]
+max_end = sorted_pages[-1][0] + 256
+assert min_addr >= FLASH_ORIGIN, f"UF2 starts below 0x{FLASH_ORIGIN:08x}: 0x{min_addr:08x}"
+assert max_end <= STORAGE_START, f"UF2 overflows into storage (0x{STORAGE_START:08x}): 0x{max_end:08x}"
 with open(uf2_path, "wb") as out:
     for idx, (addr, payload) in enumerate(sorted_pages):
         header = struct.pack(
@@ -103,6 +119,7 @@ with open(uf2_path, "wb") as out:
         block = header + bytes(payload) + bytes(476 - 256) + struct.pack("<I", UF2_MAGIC_END)
         assert len(block) == 512
         out.write(block)
+print(f"{uf2_path}: {num_blocks} blocks, range 0x{min_addr:08x}..0x{max_end:08x} ({(max_end - min_addr) / 1024:.1f} KiB)")
 PY
     rm -f "${HEX}"
 done

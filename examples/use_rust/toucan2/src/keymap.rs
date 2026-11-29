@@ -1,7 +1,7 @@
-use rmk::types::action::{Action, KeyAction, KeyboardAction, TouchAction, TouchGesture};
+use rmk::types::action::{Action, KeyAction, TouchAction, TouchGesture};
 use rmk::types::constants::NUM_BLE_PROFILES;
 use rmk::types::modifier::ModifierCombination;
-use rmk::{a, k, kbctrl, mo, shifted, user, wm};
+use rmk::{a, k, mo, shifted, user, wm};
 
 pub(crate) const ROW: usize = 4;
 pub(crate) const COL: usize = 12;
@@ -10,19 +10,14 @@ pub(crate) const NUM_TOUCHPAD: usize = 1;
 
 const LOWER: KeyAction = KeyAction::Single(Action::TriLayerLower);
 const UPPER: KeyAction = KeyAction::Single(Action::TriLayerUpper);
-const CG_TOGG: KeyAction = KeyAction::Single(Action::KeyboardControl(KeyboardAction::SwapCtrlGuiToggle));
-const BT_NEXT: KeyAction = KeyAction::Single(Action::User(NUM_BLE_PROFILES as u8));
-const BT_PREV: KeyAction = KeyAction::Single(Action::User(NUM_BLE_PROFILES as u8 + 1));
 const BT_CLR: KeyAction = KeyAction::Single(Action::User(NUM_BLE_PROFILES as u8 + 2));
-const OUT_TOG: KeyAction = KeyAction::Single(Action::User(NUM_BLE_PROFILES as u8 + 3));
-const SPLIT_CLR: KeyAction = KeyAction::Single(Action::User(NUM_BLE_PROFILES as u8 + 4));
 
 /// Default Toucan 2 42-key keymap (BASE=0, NAV=1, SYM=2, ADJ=3, MOU=4).
 ///
-/// Matches `vmk-toucan2/config/toucan.keymap`, with RMK tri-layer (`NAV + SYM -> ADJ`),
-/// BLE profile selection (`user!(0..NUM_BLE_PROFILES)`), BLE clear (`BT_CLR`),
-/// USB/BLE output toggle (`OUT_TOG`), split peer clear (`SPLIT_CLR`, 5s hold),
-/// and per-endpoint Ctrl/GUI swap (`CG_TOGG`).
+/// Faithfully matches `vmk-toucan2/config/toucan.keymap` with RMK tri-layer (`NAV + SYM -> ADJ`)
+/// and 5 BLE profiles (`user!(0..=4)` + `BT_CLR`), without adding extra default bindings.
+/// Additional RMK actions (such as `SwapCtrlGuiToggle`, `Bootloader`, or `OUT_TOG`) can be
+/// assigned live through VMK Studio over Rynk.
 #[rustfmt::skip]
 pub const fn get_default_keymap() -> [[[KeyAction; COL]; ROW]; NUM_LAYER] {
     [
@@ -33,26 +28,26 @@ pub const fn get_default_keymap() -> [[[KeyAction; COL]; ROW]; NUM_LAYER] {
             [k!(LShift), k!(Z), k!(X), k!(C), k!(V),  k!(B),     k!(N),   k!(M), k!(Comma), k!(Dot), k!(Slash),     k!(Escape)],
             [a!(No),     a!(No), a!(No), k!(LGui), LOWER, k!(Space), k!(Enter), UPPER, k!(RAlt), a!(No), a!(No), a!(No)],
         ],
-        // Layer 1: NAV (BT profiles, BT clear, CG_TOGG, OUT_TOG, arrows)
+        // Layer 1: NAV (numbers, 5 BLE profiles + BT_CLR, arrows; Rynk unlock uses hardware unlock_keys)
         [
-            [k!(Tab),    k!(Kc1),  k!(Kc2),   k!(Kc3),   k!(Kc4),   k!(Kc5),   k!(Kc6),  k!(Kc7),  k!(Kc8), k!(Kc9),   k!(Kc0),     k!(Backspace)],
-            [BT_CLR,     user!(0), user!(1),  user!(2),  BT_PREV,   BT_NEXT,   k!(Left), k!(Down), k!(Up),  k!(Right), a!(Transparent), a!(Transparent)],
-            [k!(LShift), CG_TOGG,  OUT_TOG,   SPLIT_CLR, a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent)],
-            [a!(No),     a!(No),   a!(No),    k!(LGui),  a!(Transparent), k!(Space), k!(Enter), a!(Transparent), k!(RAlt), a!(No), a!(No), a!(No)],
+            [k!(Tab),    k!(Kc1),  k!(Kc2),  k!(Kc3),  k!(Kc4),  k!(Kc5),  k!(Kc6),  k!(Kc7),  k!(Kc8), k!(Kc9),   k!(Kc0),        k!(Backspace)],
+            [BT_CLR,     user!(0), user!(1), user!(2), user!(3), user!(4), k!(Left), k!(Down), k!(Up),  k!(Right), a!(Transparent), a!(Transparent)],
+            [k!(LShift), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent)],
+            [a!(No),     a!(No),   a!(No),   k!(LGui), a!(Transparent), k!(Space), k!(Enter), a!(Transparent), k!(RAlt), a!(No), a!(No), a!(No)],
         ],
         // Layer 2: SYM
         [
-            [k!(Tab),    shifted!(Kc1), shifted!(Kc2), shifted!(Kc3), shifted!(Kc4), shifted!(Kc5), shifted!(Kc6), shifted!(Kc7), shifted!(Kc8), shifted!(Kc9), shifted!(Kc0), k!(Backspace)],
+            [k!(Tab),    shifted!(Kc1), shifted!(Kc2), shifted!(Kc3), shifted!(Kc4), shifted!(Kc5), shifted!(Kc6), shifted!(Kc7), k!(KpAsterisk), shifted!(Kc9), shifted!(Kc0), k!(Backspace)],
             [k!(LCtrl),  a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), k!(Minus), k!(Equal), k!(LeftBracket), k!(RightBracket), k!(Backslash), k!(Grave)],
             [k!(LShift), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), shifted!(Minus), shifted!(Equal), shifted!(LeftBracket), shifted!(RightBracket), shifted!(Backslash), shifted!(Grave)],
             [a!(No),     a!(No), a!(No), k!(LGui), a!(Transparent), k!(Space), k!(Enter), a!(Transparent), k!(RAlt), a!(No), a!(No), a!(No)],
         ],
-        // Layer 3: ADJ (F-keys, media, bootloader, CG_TOGG)
+        // Layer 3: ADJ (F-keys, media; matches stock toucan.keymap without unauthorized bindings)
         [
-            [a!(Transparent), a!(Transparent), k!(F7), k!(F8), k!(F9), k!(F12), k!(AudioVolDown), k!(AudioMute), k!(AudioVolUp), a!(Transparent), kbctrl!(Bootloader), k!(Backspace)],
-            [k!(LCtrl),       a!(Transparent), k!(F4), k!(F5), k!(F6), k!(F11), CG_TOGG,          a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent)],
+            [a!(Transparent), a!(Transparent), k!(F7), k!(F8), k!(F9), k!(F12), k!(AudioVolDown), k!(AudioMute), k!(AudioVolUp), a!(Transparent), a!(Transparent), k!(Backspace)],
+            [k!(LCtrl),       a!(Transparent), k!(F4), k!(F5), k!(F6), k!(F11), a!(Transparent),  a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent)],
             [k!(LShift),      a!(Transparent), k!(F1), k!(F2), k!(F3), k!(F10), a!(Transparent),  a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent), a!(Transparent)],
-            [a!(No),          a!(No), a!(No), k!(LGui), a!(Transparent), k!(Space), k!(Enter), a!(Transparent), k!(RAlt), a!(No), a!(No), a!(No)],
+            [a!(No),          a!(No), a!(No), k!(LGui), LOWER, k!(Space), k!(Enter), UPPER, k!(RAlt), a!(No), a!(No), a!(No)],
         ],
         // Layer 4: MOU (auto-activated by TouchGesture::Touch while touching the TPS43)
         [
