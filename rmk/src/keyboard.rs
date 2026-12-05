@@ -1500,17 +1500,44 @@ impl<'a> Keyboard<'a> {
             }
             KeyboardAction::SwapCtrlGuiOn => {
                 if event.pressed {
+                    #[cfg(feature = "storage")]
+                    let prev = crate::state::ctrl_gui_swap_mask();
                     crate::state::set_ctrl_gui_swap(true);
+                    #[cfg(feature = "storage")]
+                    {
+                        let next = crate::state::ctrl_gui_swap_mask();
+                        if next != prev {
+                            crate::storage::store_unchecked(crate::storage::StorageItem::CtrlGuiSwapMask(next)).await;
+                        }
+                    }
                 }
             }
             KeyboardAction::SwapCtrlGuiOff => {
                 if event.pressed {
+                    #[cfg(feature = "storage")]
+                    let prev = crate::state::ctrl_gui_swap_mask();
                     crate::state::set_ctrl_gui_swap(false);
+                    #[cfg(feature = "storage")]
+                    {
+                        let next = crate::state::ctrl_gui_swap_mask();
+                        if next != prev {
+                            crate::storage::store_unchecked(crate::storage::StorageItem::CtrlGuiSwapMask(next)).await;
+                        }
+                    }
                 }
             }
             KeyboardAction::SwapCtrlGuiToggle => {
                 if event.pressed {
+                    #[cfg(feature = "storage")]
+                    let prev = crate::state::ctrl_gui_swap_mask();
                     crate::state::toggle_ctrl_gui_swap();
+                    #[cfg(feature = "storage")]
+                    {
+                        let next = crate::state::ctrl_gui_swap_mask();
+                        if next != prev {
+                            crate::storage::store_unchecked(crate::storage::StorageItem::CtrlGuiSwapMask(next)).await;
+                        }
+                    }
                 }
             }
             KeyboardAction::Bootloader => {

@@ -157,6 +157,8 @@ pub(crate) enum StorageKey {
     BondInfo(u8),
     /// A slot the board defines, see [`store_user_data`].
     UserData(u8),
+    /// Per-endpoint Ctrl/GUI swap bitmask (bit 0 = USB, bits 1..=15 = BLE profiles).
+    CtrlGuiSwapMask,
 }
 
 /// A Storage item is actually a storage (key, value) pair.
@@ -211,6 +213,7 @@ pub(crate) enum StorageItem {
         slot: u8,
         data: heapless::Vec<u8, USER_DATA_MAX_SIZE>,
     },
+    CtrlGuiSwapMask(u16),
 }
 
 impl StorageItem {
@@ -247,6 +250,7 @@ impl StorageItem {
             #[cfg(feature = "_ble")]
             Self::ActiveBleProfile(v) => (StorageKey::ActiveBleProfile, StorageValue::ActiveBleProfile(v)),
             Self::UserData { slot, data } => (StorageKey::UserData(slot), StorageValue::UserData(data)),
+            Self::CtrlGuiSwapMask(v) => (StorageKey::CtrlGuiSwapMask, StorageValue::CtrlGuiSwapMask(v)),
         }
     }
 }
@@ -296,6 +300,7 @@ pub(crate) enum StorageValue {
     #[cfg(feature = "_ble")]
     ActiveBleProfile(u8),
     UserData(heapless::Vec<u8, USER_DATA_MAX_SIZE>),
+    CtrlGuiSwapMask(u16),
 }
 
 impl<'a> PostcardValue<'a> for StorageValue {}
@@ -456,6 +461,7 @@ impl<F: AsyncNorFlash> Storage<F> {
             let _ = raw.erase(storage_range.start, storage_range.end).await;
             storage.flash = MapStorage::new(raw, MapConfig::new(storage_range), cache());
             let _ = storage.put(StorageItem::StorageConfig(SCHEMA_HASH)).await;
+            crate::state::set_ctrl_gui_swap_mask(0);
             // The erase already handed the compiled-in layout the win: reads miss and the RAM
             // defaults stand, so there is nothing for `clear_layout` to overwrite.
         } else {
@@ -463,6 +469,11 @@ impl<F: AsyncNorFlash> Storage<F> {
             {
                 storage.clear_layout = storage_config.clear_layout;
             }
+            let mask = match storage.fetch(StorageKey::CtrlGuiSwapMask).await {
+                Ok(Some(StorageValue::CtrlGuiSwapMask(mask))) => mask,
+                _ => 0,
+            };
+            crate::state::set_ctrl_gui_swap_mask(mask);
         }
 
         storage
@@ -1082,6 +1093,68 @@ mod tests {
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
 
             assert_eq!(keymap.layout_option(), 42);
+        });
+    }
+
+    static CTRL_GUI_SWAP_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct ResetCtrlGuiSwapMask;
+
+    impl Drop for ResetCtrlGuiSwapMask {
+        fn drop(&mut self) {
+            crate::state::set_ctrl_gui_swap_mask(0);
+        }
+    }
+
+    #[test]
+    fn ctrl_gui_swap_mask_restores_across_storage_reboot() {
+        let _lock = CTRL_GUI_SWAP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _reset = ResetCtrlGuiSwapMask;
+        crate::state::set_ctrl_gui_swap_mask(0);
+
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(Part::new())).await;
+            assert_eq!(crate::state::ctrl_gui_swap_mask(), 0);
+
+            let expected_mask = 0b0000_0101u16;
+            storage.put(StorageItem::CtrlGuiSwapMask(expected_mask)).await.unwrap();
+
+            // Simulate a reboot: clear RAM state, then reopen existing storage with `clear_storage: false`.
+            crate::state::set_ctrl_gui_swap_mask(0);
+            let (flash, _) = storage.flash.destroy();
+            let _storage = new_storage(flash).await;
+            assert_eq!(crate::state::ctrl_gui_swap_mask(), expected_mask);
+
+            // A valid storage without a stored mask resets stale RAM state back to 0.
+            let flash_without_mask =
+                seeded(&[(StorageKey::StorageConfig, StorageValue::StorageConfig(SCHEMA_HASH))]).await;
+            crate::state::set_ctrl_gui_swap_mask(0x00FF);
+            let _storage = new_storage(flash_without_mask).await;
+            assert_eq!(crate::state::ctrl_gui_swap_mask(), 0);
+        });
+    }
+
+    #[test]
+    fn ctrl_gui_swap_mask_resets_on_clear_storage() {
+        let _lock = CTRL_GUI_SWAP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _reset = ResetCtrlGuiSwapMask;
+        crate::state::set_ctrl_gui_swap_mask(0);
+
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(Part::new())).await;
+            let persisted_mask = 0b0000_0011u16;
+            storage.put(StorageItem::CtrlGuiSwapMask(persisted_mask)).await.unwrap();
+            crate::state::set_ctrl_gui_swap_mask(persisted_mask);
+            assert_eq!(crate::state::ctrl_gui_swap_mask(), persisted_mask);
+
+            let clear_storage = RuntimeStorageConfig {
+                clear_storage: true,
+                ..RuntimeStorageConfig::default()
+            };
+            let (flash, _) = storage.flash.destroy();
+            let mut storage = new_storage_configured(flash, &clear_storage).await;
+            assert_eq!(crate::state::ctrl_gui_swap_mask(), 0);
+            assert!(matches!(storage.fetch(StorageKey::CtrlGuiSwapMask).await, Ok(None)));
         });
     }
 }
